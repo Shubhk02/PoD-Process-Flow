@@ -1,0 +1,39 @@
+# Netlify settings for the POD app. Pages and files come from public/, the API runs as a function.
+[build]
+  publish = "public"
+  functions = "netlify/functions"
+  command = "npm install"
+
+[functions]
+  node_bundler = "esbuild"
+
+[[redirects]]
+  from = "/"
+  to = "/ops"
+  status = 302
+
+[[redirects]]
+  from = "/d/*"
+  to = "/driver.html"
+  status = 200
+
+[[redirects]]
+  from = "/c/*"
+  to = "/customer.html"
+  status = 200
+
+[[redirects]]
+  from = "/static/*"
+  to = "/:splat"
+  status = 200
+
+[[redirects]]
+  from = "/favicon.ico"
+  to = "/favicon.svg"
+  status = 200
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Cache-Control = "no-cache"
+    X-Content-Type-Options = "nosniff"

@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ninjacart POD · Driver</title><link rel="icon" href="/static/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/static/style.css"></head>
+<body>
+<header class="bar"><span class="brand"><img src="/static/logo.png" alt="Ninjacart" onload="this.nextElementSibling.hidden=true" onerror="this.remove()"><span class="wordmark">ninjacart</span></span><button class="back" id="backBtn" hidden aria-label="Back">←</button><div><h1 id="title">My deliveries</h1><div class="sub" id="subtitle"></div></div></header>
+<main class="narrow" id="app"><div class="spinner"></div></main>
+<footer class="brand-foot">Powered by <b>Ninjacart</b> · Proof of Delivery</footer>
+<script src="/static/common.js"></script>
+<script>
+const TOKEN = location.pathname.split('/')[2];
+const app = document.getElementById('app');
+let pollTimer = null;
+let otpModal = null;
+let lastStatus = null;
+
+const currentOrderId = () => new URLSearchParams(location.hash.slice(1)).get('o');
+window.addEventListener('hashchange', route);
+document.getElementById('backBtn').onclick = () => { location.hash = ''; };
+
+function stopPoll() { clearTimeout(pollTimer); pollTimer = null; }
+function closeOtp() { if (otpModal) { otpModal.close(); otpModal = null; } }
+
+async function route() {
+  stopPoll(); closeOtp(); lastStatus = null;
+  const oid = currentOrderId();
+  document.getElementById('backBtn').hidden = !oid;
+  try { oid ? await showOrder(oid) : await showList(); }
+  catch (e) { app.innerHTML = `<div class="banner err">${esc(e.message)}</div>`; }
+}
+
+async function showList() {
+  const r = await api('GET', `/api/driver/${TOKEN}`);
+  document.getElementById('title').textContent = 'My deliveries';
+  document.getElementById('subtitle').textContent = `Hi ${r.driver.name}`;
+  const pending = r.stops.filter((s) => s.status !== 'completed');
+  const done = r.stops.filter((s) => s.status === 'completed');
+  const item = (s) => `
+    <div class="outlet-item">
+      <div style="flex:1"><div class="name">${esc(s.outletName)}</div><div class="muted">${esc(s.invoiceNo)} · ${s.lines.length} items</div><div style="margin-top:4px">${pill(s.status)}</div></div>
+      ${s.status !== 'completed' ? `<button class="primary" onclick="location.hash='o=${s.id}'">Click here</button>` : ''}
+    </div>`;
+  app.innerHTML = `
+    <div class="card"><h2>Outlets to deliver (${pending.length})</h2>
+      ${pending.map(item).join('') || '<p class="muted">No pending deliveries. You are all done.</p>'}</div>
+    ${done.length ? `<div class="card"><h2>Delivered (${done.length})</h2>${done.map(item).join('')}</div>` : ''}`;
+  pollTimer = setTimeout(route, 10000); // same link, fresh data: picks up new outlets/trips from Ops
+}
+
+async function showOrder(oid) {
+  const o = await api('GET', `/api/driver/${TOKEN}/orders/${oid}`);
+  document.getElementById('title').textContent = o.outletName;
+  document.getElementById('subtitle').textContent = `${o.invoiceNo} · ${o.customerName}`;
+  if (o.status !== lastStatus) { lastStatus = o.status; renderOrder(o); }
+  if (['awaiting_customer', 'accepted'].includes(o.status)) pollTimer = setTimeout(() => showOrder(oid).catch(() => { pollTimer = setTimeout(() => showOrder(oid), 3000); }), 2500);
+}
+
+function renderOrder(o) {
+  closeOtp();
+  if (o.status === 'assigned' || o.status === 'rejected') return renderReturnsForm(o);
+  if (o.status === 'awaiting_customer') {
+    app.innerHTML = `<div class="card center">
+      <div class="spinner"></div><h2>Waiting for customer confirmation…</h2>
+      <p class="muted">The customer is checking the items and returns. Once they accept, they will get an OTP. Ask them for it.</p></div>
+      ${summaryCard(o)}`;
+    return;
+  }
+  if (o.status === 'accepted') {
+    app.innerHTML = `<div class="card center"><div class="big-icon">✅</div><h2>Customer accepted</h2><p class="muted">Ask the customer for the 4-digit OTP.</p>
+      <button class="primary big" onclick="openOtp('${o.id}')">Enter OTP</button></div>${summaryCard(o)}`;
+    return openOtp(o.id);
+  }
+  if (o.status === 'completed') {
+    app.innerHTML = `<div class="card center"><div class="big-icon">🎉</div><h2>Delivery completed</h2>
+      <p class="muted">Proof of delivery is recorded and the customer has been notified.</p>
+      <button class="primary big" onclick="location.hash=''">Back to my outlets</button></div>${summaryCard(o)}`;
+  }
+}
+
+function summaryCard(o) {
+  return `<div class="card"><table><thead><tr><th>SKU</th><th class="num">Qty</th><th class="num">Returns</th></tr></thead><tbody>
+    ${o.lines.map((l) => `<tr><td>${esc(l.sku)}</td><td class="num">${l.qty}</td><td class="num">${l.returns ?? 0}</td></tr>`).join('')}</tbody></table></div>`;
+}
+
+function validateReturn(input, qty) {
+  const v = input.value.trim();
+  let err = '';
+  if (v !== '' && !/^\d+(\.\d{1,2})?$/.test(v)) err = 'Enter a number, 0 or more';
+  else if (Number(v) > qty) err = `Cannot be more than ${qty}`;
+  input.classList.toggle('invalid', Boolean(err));
+  input.nextElementSibling.textContent = err;
+  return !err;
+}
+
+function renderReturnsForm(o) {
+  app.innerHTML = `
+    ${o.status === 'rejected' ? `<div class="banner err"><b>Customer rejected the details.</b>${o.rejectReason ? `<br>Reason: ${esc(o.rejectReason)}` : ''}<br>Please check the returns and acknowledge again.</div>` : ''}
+    <div class="card">
+      <table><thead><tr><th>SKU name</th><th class="num">Qty</th><th class="num">Returns</th></tr></thead><tbody>
+      ${o.lines.map((l, i) => `<tr><td>${esc(l.sku)}</td><td class="num"><b>${l.qty}</b></td>
+        <td class="num"><input class="returns-input" data-i="${i}" data-qty="${l.qty}" inputmode="decimal" placeholder="0" value="${l.returns ? l.returns : ''}"><div class="err-text"></div></td></tr>`).join('')}
+      </tbody></table>
+      <p class="muted">Enter the quantity returned for each item. Leave empty if nothing is returned.</p>
+      <div id="formErr" class="err-text"></div>
+      <button class="primary big" id="ackBtn" style="margin-top:8px">Acknowledge</button>
+    </div>`;
+  const inputs = [...app.querySelectorAll('.returns-input')];
+  inputs.forEach((inp) => inp.oninput = () => validateReturn(inp, Number(inp.dataset.qty)));
+  document.getElementById('ackBtn').onclick = async (ev) => {
+    if (!inputs.map((inp) => validateReturn(inp, Number(inp.dataset.qty))).every(Boolean)) return;
+    ev.target.disabled = true;
+    try {
+      await api('POST', `/api/driver/${TOKEN}/orders/${o.id}/acknowledge`, { returns: inputs.map((x) => x.value) });
+      lastStatus = null; await showOrder(o.id);
+    } catch (e) { document.getElementById('formErr').textContent = e.message; ev.target.disabled = false; }
+  };
+}
+
+function openOtp(oid) {
+  if (otpModal) return;
+  otpModal = modal(`
+    <h3>Enter OTP</h3><p class="muted">Ask the customer for the 4-digit OTP shown on their screen.</p>
+    <input class="otp-input" id="otpIn" inputmode="numeric" maxlength="4" autocomplete="one-time-code" placeholder="••••">
+    <div id="otpErr" class="err-text"></div>
+    <div class="row" style="margin-top:16px"><button id="otpCancel">Close</button><span class="spacer"></span><button class="primary" id="otpSubmit">Submit</button></div>`);
+  const el = otpModal.el, inp = el.querySelector('#otpIn');
+  inp.focus();
+  inp.oninput = () => { inp.value = inp.value.replace(/\D/g, '').slice(0, 4); };
+  inp.onkeydown = (e) => { if (e.key === 'Enter') el.querySelector('#otpSubmit').click(); };
+  el.querySelector('#otpCancel').onclick = closeOtp;
+  el.querySelector('#otpSubmit').onclick = async (ev) => {
+    if (!/^\d{4}$/.test(inp.value)) { el.querySelector('#otpErr').textContent = 'Enter all 4 digits'; return; }
+    ev.target.disabled = true;
+    try {
+      await api('POST', `/api/driver/${TOKEN}/orders/${oid}/verify-otp`, { otp: inp.value });
+      stopPoll(); lastStatus = null; await showOrder(oid);
+    } catch (e) {
+      el.querySelector('#otpErr').textContent = e.message; ev.target.disabled = false; inp.select();
+    }
+  };
+}
+
+route();
+</script>
+</body></html>

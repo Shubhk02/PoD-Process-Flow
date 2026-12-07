@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ninjacart POD · Delivery confirmation</title><link rel="icon" href="/static/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/static/style.css"></head>
+<body>
+<header class="bar"><span class="brand"><img src="/static/logo.png" alt="Ninjacart" onload="this.nextElementSibling.hidden=true" onerror="this.remove()"><span class="wordmark">ninjacart</span></span><div><h1 id="title">Delivery confirmation</h1><div class="sub" id="subtitle"></div></div></header>
+<main class="narrow">
+  <div class="tabs no-print" id="tabs" hidden>
+    <button data-view="current" class="active">Current delivery</button>
+    <button data-view="invoices">My invoices</button>
+  </div>
+  <div id="app"><div class="spinner"></div></div>
+</main>
+<footer class="brand-foot">Powered by <b>Ninjacart</b> · Proof of Delivery</footer>
+<script src="/static/common.js"></script>
+<script>
+const TOKEN = location.pathname.split('/')[2];
+const app = document.getElementById('app');
+let last = null, otpModal = null, timer = null, current = null;
+
+const fmt = (t) => t ? new Date(t).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : '';
+const view = () => location.hash.startsWith('#inv=') ? 'invoice' : location.hash === '#invoices' ? 'invoices' : 'current';
+
+document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => { location.hash = b.dataset.view === 'invoices' ? 'invoices' : ''; });
+window.addEventListener('hashchange', route);
+
+function setTabs() {
+  const v = view();
+  document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.view === (v === 'current' ? 'current' : 'invoices')));
+}
+
+function itemsTable(lines, withDelivered) {
+  return `<table><thead><tr><th>SKU name</th><th class="num">Qty</th><th class="num">Returns</th>${withDelivered ? '<th class="num">Delivered</th>' : ''}</tr></thead><tbody>
+    ${lines.map((l) => `<tr><td>${esc(l.sku)}</td><td class="num">${l.qty}</td><td class="num"><b>${l.returns ?? 0}</b></td>${withDelivered ? `<td class="num">${+(l.qty - (l.returns || 0)).toFixed(2)}</td>` : ''}</tr>`).join('')}</tbody></table>`;
+}
+
+function showOtp(otp) {
+  if (otpModal) return;
+  otpModal = modal(`<div class="center"><h3>Your delivery OTP</h3>
+    <p class="muted">Share this OTP with the driver to complete the delivery.</p>
+    <div class="otp">${esc(otp)}</div>
+    <button class="primary big" id="otpOk">OK</button></div>`);
+  otpModal.el.querySelector('#otpOk').onclick = () => { otpModal.close(); otpModal = null; };
+}
+
+// ---------- current delivery ----------
+function renderCurrent(o) {
+  if (o.status !== 'accepted' && otpModal) { otpModal.close(); otpModal = null; }
+  const driver = o.driverName ? ` from driver ${esc(o.driverName)}` : '';
+  if (o.status === 'awaiting_customer') {
+    app.innerHTML = `<div class="banner info">Your delivery${driver} has arrived. Please check the items and returns below.</div>
+      <div class="card">${itemsTable(o.lines)}
+        <div class="row" style="margin-top:16px;gap:12px"><button class="danger big" style="flex:1" id="rejectBtn">Reject</button>
+        <button class="primary big" style="flex:1" id="acceptBtn">Accept</button></div></div>`;
+    document.getElementById('acceptBtn').onclick = async (ev) => {
+      ev.target.disabled = true;
+      try { const r = await api('POST', `/api/customer/${TOKEN}/accept`); last = null; current = r; renderCurrent(r); }
+      catch (e) { toast(e.message, true); ev.target.disabled = false; }
+    };
+    document.getElementById('rejectBtn').onclick = () => {
+      const m = modal(`<h3>Reject delivery details?</h3><p class="muted">The driver will be asked to correct the returns and send them again.</p>
+        <label>Reason (optional)</label><textarea id="reason" rows="3" placeholder="e.g. 2 kg tomato returned, not 1"></textarea>
+        <div class="row" style="margin-top:16px;justify-content:flex-end"><button id="rCancel">Cancel</button><button class="primary" id="rOk" style="background:var(--err);border-color:var(--err)">Reject</button></div>`);
+      m.el.querySelector('#rCancel').onclick = m.close;
+      m.el.querySelector('#rOk').onclick = async () => {
+        try { const r = await api('POST', `/api/customer/${TOKEN}/reject`, { reason: m.el.querySelector('#reason').value }); m.close(); last = null; renderCurrent(r); }
+        catch (e) { toast(e.message, true); }
+      };
+    };
+    return;
+  }
+  if (o.status === 'accepted') {
+    app.innerHTML = `<div class="card center"><h2>You accepted this delivery</h2><p class="muted">Share this OTP with the driver to complete the delivery.</p>
+      <div class="otp">${esc(o.otp)}</div><button class="big" id="showOtp">Show OTP again</button></div><div class="card">${itemsTable(o.lines)}</div>`;
+    document.getElementById('showOtp').onclick = () => showOtp(o.otp);
+    return showOtp(o.otp);
+  }
+  if (o.status === 'completed') {
+    app.innerHTML = `<div class="card center"><div class="big-icon">🎉</div><h2>Delivery completed</h2>
+      <p class="muted">Proof of delivery recorded on ${fmt(o.completedAt)}. Your digitally signed invoice is ready.</p>
+      <a class="btn primary" href="#inv=${o.id}">View signed invoice</a></div><div class="card">${itemsTable(o.lines)}</div>`;
+    return;
+  }
+  if (o.status === 'rejected') {
+    app.innerHTML = `<div class="card center"><div class="spinner"></div><h2>You rejected the details</h2>
+      <p class="muted">The driver is correcting the returns. This page will update when they send them again.</p></div>`;
+    return;
+  }
+  app.innerHTML = `<div class="card center"><div class="big-icon">🚚</div><h2>Your delivery is on the way</h2>
+    <p class="muted">This page will become active when the driver arrives and sends the delivery details.</p></div>`;
+}
+
+// ---------- invoices (saved on this phone so they open without internet) ----------
+const CACHE_KEY = 'ninjacart-pod-invoices-' + TOKEN;
+let usingCache = null;
+async function getInvoices() {
+  try {
+    const list = await api('GET', `/api/customer/${TOKEN}/invoices`);
+    try { localStorage.setItem(CACHE_KEY, JSON.stringify({ savedAt: new Date().toISOString(), list })); } catch {}
+    usingCache = null;
+    return list;
+  } catch (e) {
+    const saved = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');
+    if (!saved) throw e;
+    usingCache = saved.savedAt;
+    return saved.list;
+  }
+}
+const offlineNote = () => usingCache ? `<div class="offline-note">You're offline. Showing invoices saved on this phone (${fmt(usingCache)}).</div>` : '';
+
+async function renderInvoices() {
+  const list = await getInvoices();
+  app.innerHTML = offlineNote() + `<div class="card"><h2>Completed invoices (${list.length})</h2>
+    ${list.map((i) => `<div class="inv-item"><div style="flex:1"><b>${esc(i.invoiceNo)}</b>
+      <div class="muted">${fmt(i.completedAt)} · ${i.lines.length} items</div>
+      <div style="margin-top:4px">${!i.pod ? '<span class="pill">Not signed (completed before e-sign)</span>' : i.pod.valid ? '<span class="pill completed">✔ Digitally signed</span>' : '<span class="pill rejected">Signature check failed</span>'}</div></div>
+      <a class="btn" href="#inv=${i.id}">View</a></div>`).join('') || '<p class="muted">No completed invoices yet.</p>'}</div>`;
+}
+
+async function renderInvoice(id) {
+  const list = await getInvoices();
+  const i = list.find((x) => x.id === id);
+  if (!i) { app.innerHTML = '<div class="banner err">Invoice not found.</div>'; return; }
+  const p = i.pod || {};
+  app.innerHTML = offlineNote() + `<div class="row no-print" style="margin-bottom:10px"><a class="btn small" href="#invoices">← All invoices</a><span class="spacer"></span><button class="small primary" onclick="window.print()">Print / Save PDF</button></div>
+  <div class="card">
+    <div class="inv-head"><div><span class="brand" style="padding:0"><span class="wordmark" style="font-size:22px">ninjacart</span></span>
+      <div class="muted">Proof of Delivery</div></div>
+      <div style="text-align:right"><div class="muted">Invoice</div><div style="font-size:20px;font-weight:800">${esc(i.invoiceNo)}</div></div></div>
+    <dl class="inv-meta">
+      <dt>Customer</dt><dd>${esc(i.customerName)}</dd>
+      <dt>Outlet</dt><dd>${esc(i.outletName)}</dd>
+      <dt>Driver</dt><dd>${esc(p.driverName || '–')}</dd>
+      <dt>Delivered on</dt><dd>${fmt(i.completedAt)}</dd>
+    </dl>
+    ${itemsTable(i.lines, true)}
+    ${i.pod ? `<div class="esign"><div class="muted">Digitally signed by customer</div>
+      <div class="esign-name">${esc(i.customerName)}</div>
+      <div style="font-size:13px">Accepted ${fmt(p.acceptedAt)} · verified by OTP ${fmt(p.completedAt)}</div></div>` : ''}
+    ${!i.pod ? '<div class="banner warn" style="margin-top:14px">This delivery was completed before digital signing was turned on, so it has no signature.</div>' : `<div class="stamp ${p.valid ? '' : 'bad'}">
+      <b>${p.valid ? '✔ Digitally signed by Ninjacart POD' : '✖ Signature check failed: this invoice was changed after signing'}</b>
+      <div style="font-size:14px;margin-top:4px">Delivery accepted by the customer and confirmed by OTP on ${fmt(p.completedAt)}.</div>
+      <div style="font-size:14px;margin-top:4px">Verification code: <span class="code">${esc(p.code || '')}</span></div>
+    </div>`}
+  </div>`;
+}
+
+// ---------- routing / polling ----------
+async function tick() {
+  clearTimeout(timer);
+  try {
+    const o = await api('GET', `/api/customer/${TOKEN}`);
+    current = o;
+    document.getElementById('title').textContent = o.customerName;
+    document.getElementById('subtitle').textContent = `${o.outletName} · ${o.invoiceNo}`;
+    document.getElementById('tabs').hidden = false;
+    if (view() !== 'current') return;
+    const key = o.status + '|' + (o.otp || '') + '|' + JSON.stringify(o.lines);
+    if (o.status === 'completed') getInvoices().catch(() => {});
+    if (key !== last) { last = key; renderCurrent(o); }
+    if (o.status === 'completed') return;
+  } catch (e) {
+    if (!navigator.onLine || e instanceof TypeError) {
+      document.getElementById('tabs').hidden = false;
+      if (view() === 'current') app.innerHTML = `<div class="offline-note">You're offline. Retrying…</div>${localStorage.getItem(CACHE_KEY) ? '<a class="btn" href="#invoices">See saved invoices</a>' : ''}`;
+      timer = setTimeout(tick, 5000); return;
+    }
+    app.innerHTML = `<div class="banner err">${esc(e.message)}</div>`; return;
+  }
+  timer = setTimeout(tick, 3000);
+}
+
+async function route() {
+  setTabs(); clearTimeout(timer); last = null;
+  const v = view();
+  try {
+    if (v === 'current') return tick();
+    if (!current) await tick();
+    app.innerHTML = '<div class="spinner"></div>';
+    if (v === 'invoices') await renderInvoices(); else await renderInvoice(location.hash.slice(5));
+  } catch (e) { app.innerHTML = `<div class="banner err">${esc(e.message)}</div>`; }
+}
+if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
+route();
+</script>
+</body></html>

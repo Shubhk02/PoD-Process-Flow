@@ -1,0 +1,19 @@
+{
+  "name": "pod-process",
+  "version": "1.0.0",
+  "description": "Driver and invoice Proof of Delivery (POD) system: Ops dashboard, Driver portal, Customer portal",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "reset": "node server.js --reset",
+    "netlify-dev": "netlify dev"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "UNLICENSED",
+  "private": true,
+  "dependencies": {
+    "@netlify/blobs": "^11.1.12"
+  }
+}

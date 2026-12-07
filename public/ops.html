@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ninjacart POD · Ops Dashboard</title><link rel="icon" href="/static/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/static/style.css"></head>
+<body>
+<header class="bar"><span class="brand"><img src="/static/logo.png" alt="Ninjacart" onload="this.nextElementSibling.hidden=true" onerror="this.remove()"><span class="wordmark">ninjacart</span></span><h1>POD Ops Dashboard</h1><span class="spacer"></span><span class="sub" id="summary"></span><button class="small" id="resetBtn" title="Clear all deliveries and activity">Reset test data</button></header>
+<main>
+  <div id="providerBanner"></div>
+  <div class="tabs">
+    <button data-tab="drivers" class="active">Drivers</button>
+    <button data-tab="orders">Orders &amp; Outlets</button>
+    <button data-tab="messages">Message log</button>
+  </div>
+
+  <section id="tab-drivers">
+    <div class="card">
+      <div class="row" style="margin-bottom:8px"><h2 style="margin:0">Drivers</h2><span class="spacer"></span>
+        <button class="primary" id="addDriverBtn">+ Add driver</button><button id="addTripBtn">+ Add trip</button></div>
+      <div style="overflow-x:auto"><table>
+        <thead><tr><th>Name</th><th>Phone</th><th>Outlets assigned</th><th>Driver portal link</th><th></th></tr></thead>
+        <tbody id="driverRows"></tbody></table></div>
+    </div>
+  </section>
+
+  <section id="tab-orders" hidden>
+    <div class="card">
+      <div class="row" style="margin-bottom:8px"><h2 style="margin:0">Orders (invoices)</h2><span class="spacer"></span>
+        <button id="addOutletBtn">+ Add outlet</button><button class="primary" id="addOrderBtn">+ Add order</button></div>
+      <div style="overflow-x:auto"><table>
+        <thead><tr><th>Invoice</th><th>Outlet / customer</th><th>Items</th><th>Driver</th><th>Status</th><th class="hide-sm">Customer link</th></tr></thead>
+        <tbody id="orderRows"></tbody></table></div>
+    </div>
+  </section>
+
+  <section id="tab-messages" hidden>
+    <div class="card"><h2>SMS / WhatsApp log</h2>
+      <div style="overflow-x:auto"><table>
+        <thead><tr><th>Time</th><th>Channel</th><th>To</th><th>Message</th><th>Status</th></tr></thead>
+        <tbody id="msgRows"></tbody></table></div>
+    </div>
+  </section>
+</main>
+<footer class="brand-foot">Powered by <b>Ninjacart</b> · Proof of Delivery</footer>
+<script src="/static/common.js"></script>
+<script>
+let S = null;
+let modalOpen = false;
+
+document.querySelectorAll('.tabs button').forEach((b) => b.onclick = () => {
+  document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('active', x === b));
+  document.querySelectorAll('main > section').forEach((s) => s.hidden = s.id !== 'tab-' + b.dataset.tab);
+});
+
+async function refresh() {
+  S = await api('GET', '/api/ops/state');
+  render();
+}
+
+function render() {
+  const p = S.providers;
+  const missing = [!p.sms && `SMS (${p.smsProvider})`, !p.whatsapp && 'WhatsApp'].filter(Boolean);
+  document.getElementById('providerBanner').innerHTML = missing.length
+    ? `<div class="banner warn"><b>${missing.join(' and ')} not connected.</b> Those messages are not reaching phones yet${p.sms || p.whatsapp ? '' : ', so copy links from the table to share them'}. Add the credentials in the .env file, or in Netlify environment variables when hosted (see README).</div>` : '';
+  const open = S.orders.filter((o) => !['completed'].includes(o.status));
+  document.getElementById('summary').textContent = `${S.drivers.length} drivers · ${open.length} open orders`;
+
+  document.getElementById('driverRows').innerHTML = S.drivers.map((d) => `
+    <tr>
+      <td><b>${esc(d.name)}</b><div class="muted">${d.completedCount} delivered</div></td>
+      <td>${esc(d.phone)}</td>
+      <td><div class="chips">${d.openOrders.length ? d.openOrders.map((o) => `<span class="pill ${o.status}" title="${esc(o.invoiceNo)} · ${STATUS_LABEL[o.status]}">${esc(o.outletName)}</span>`).join('') : '<span class="muted">None</span>'}</div></td>
+      <td><div class="link">${esc(d.link)}</div>
+        <div class="row" style="margin-top:6px"><button class="small" onclick="copyLink('${d.id}')">Copy</button><a class="btn small" href="${esc(d.link)}" target="_blank">Open</a><button class="small" onclick="resend('${d.id}')">Resend SMS/WhatsApp</button></div></td>
+      <td><div class="row"><button class="small" onclick="editDriver('${d.id}')">Edit</button><button class="small" onclick="addTrip('${d.id}')">Add trip</button><button class="small danger" onclick="removeDriver('${d.id}')">Delete</button></div></td>
+    </tr>`).join('') || `<tr><td colspan="5" class="muted">No drivers yet. Click "Add driver".</td></tr>`;
+
+  document.getElementById('orderRows').innerHTML = [...S.orders].reverse().map((o) => `
+    <tr>
+      <td><b>${esc(o.invoiceNo)}</b></td>
+      <td>${esc(o.outletName)}<div class="muted">${esc(o.customerName)}</div></td>
+      <td>${o.lines.map((l) => `${esc(l.sku)} × ${l.qty}${l.returns ? ` <span class="muted">(ret ${l.returns})</span>` : ''}`).join('<br>')}</td>
+      <td>${esc(o.driverName || '–')}</td>
+      <td>${pill(o.status)}</td>
+      <td class="hide-sm"><a class="link" href="${esc(o.customerLink)}" target="_blank">Open customer view</a>${o.invoiceLink ? `<br><a class="link" href="${esc(o.invoiceLink)}" target="_blank">View signed invoice</a>` : ''}</td>
+    </tr>`).join('');
+
+  document.getElementById('msgRows').innerHTML = S.messages.map((m) => `
+    <tr><td class="muted">${new Date(m.at).toLocaleString()}</td><td>${m.channel === 'sms' ? 'SMS' : 'WhatsApp'}</td><td>${esc(m.to)}</td>
+    <td style="max-width:420px">${esc(m.body)}</td><td><span class="pill ${m.status}">${m.status.replace('_', ' ')}</span><div class="muted">${esc(m.detail)}</div></td></tr>`).join('')
+    || `<tr><td colspan="5" class="muted">No messages yet.</td></tr>`;
+}
+
+const driver = (id) => S.drivers.find((d) => d.id === id);
+
+function copyLink(id) { navigator.clipboard.writeText(driver(id).link).then(() => toast('Link copied')); }
+
+async function resend(id) {
+  try {
+    const r = await api('POST', `/api/ops/drivers/${id}/send-link`);
+    reportSend(r.messages);
+    refresh();
+  } catch (e) { toast(e.message, true); }
+}
+
+function reportSend(msgs) {
+  const sent = msgs.filter((m) => m.status === 'sent').length;
+  toast(sent === msgs.length ? 'Link sent on SMS and WhatsApp' : `Link not sent: ${msgs.find((m) => m.status !== 'sent').detail}`, sent !== msgs.length);
+}
+
+async function removeDriver(id) {
+  if (!confirm(`Delete driver ${driver(id).name}? Their open outlets go back to unassigned.`)) return;
+  try { await api('DELETE', `/api/ops/drivers/${id}`); toast('Driver deleted'); refresh(); } catch (e) { toast(e.message, true); }
+}
+
+function openModal(html) {
+  modalOpen = true;
+  const m = modal(html);
+  const close = m.close;
+  m.close = () => { modalOpen = false; close(); };
+  m.back.addEventListener('click', (e) => { if (e.target === m.back) m.close(); });
+  m.el.querySelectorAll('[data-close]').forEach((b) => b.onclick = m.close);
+  return m;
+}
+
+function addDriverModal() {
+  const m = openModal(`
+    <h3>Add driver</h3><p class="muted">The driver portal link is sent to this number on SMS and WhatsApp.</p>
+    <label>Name</label><input id="dName" placeholder="Driver name">
+    <label>Phone number</label><input id="dPhone" inputmode="tel" placeholder="10-digit mobile number">
+    <div id="dErr" class="err-text"></div>
+    <div class="row" style="margin-top:16px;justify-content:flex-end"><button data-close>Cancel</button><button class="primary" id="dSave">Add driver &amp; send link</button></div>`);
+  m.el.querySelector('#dName').focus();
+  m.el.querySelector('#dSave').onclick = async () => {
+    try {
+      const r = await api('POST', '/api/ops/drivers', { name: m.el.querySelector('#dName').value, phone: m.el.querySelector('#dPhone').value });
+      m.close(); reportSend(r.messages); refresh();
+    } catch (e) { m.el.querySelector('#dErr').textContent = e.message; }
+  };
+}
+
+// Shared outlet picker used by both "Edit" and "Add trip".
+function outletPicker(driverId, mode) {
+  // Edit: all open orders (this driver's are pre-ticked). Add trip: open orders not already with this driver.
+  const rows = S.orders.filter((o) => o.status !== 'completed' && (mode === 'edit' || o.driverId !== driverId));
+  return rows.map((o) => {
+    const mine = o.driverId === driverId;
+    const lockedElsewhere = o.driverId && !mine && !['assigned', 'rejected'].includes(o.status);
+    const lockedMine = mine && ['awaiting_customer', 'accepted'].includes(o.status);
+    const note = o.driverId && !mine ? `Currently with ${esc(o.driverName)}${lockedElsewhere ? ' (in progress)' : ' — will be moved'}` : lockedMine ? 'In progress, cannot be removed' : '';
+    return `<label class="check-row ${lockedElsewhere || lockedMine ? 'disabled' : ''}">
+      <input type="checkbox" value="${o.id}" ${mine && mode === 'edit' ? 'checked' : ''} ${lockedElsewhere || lockedMine ? 'disabled' : ''}>
+      <div><b>${esc(o.outletName)}</b> <span class="muted">· ${esc(o.invoiceNo)} · ${o.lineCount} items</span> ${pill(o.status)}
+      ${note ? `<div class="muted">${note}</div>` : ''}</div></label>`;
+  }).join('') || '<p class="muted">No open orders. Add one in the "Orders &amp; Outlets" tab.</p>';
+}
+
+function editDriver(id) {
+  const d = driver(id);
+  const m = openModal(`
+    <h3>Edit driver</h3>
+    <label>Name</label><input id="eName" value="${esc(d.name)}">
+    <label>Phone number</label><input id="ePhone" value="${esc(d.phone)}">
+    <label>Outlets assigned</label><div id="picker">${outletPicker(id, 'edit')}</div>
+    <div id="eErr" class="err-text"></div>
+    <div class="row" style="margin-top:16px;justify-content:flex-end"><button data-close>Cancel</button><button class="primary" id="eSave">Save</button></div>`);
+  m.el.querySelector('#eSave').onclick = async () => {
+    const orderIds = [...m.el.querySelectorAll('#picker input:checked')].map((x) => x.value);
+    try {
+      await api('PUT', `/api/ops/drivers/${id}`, { name: m.el.querySelector('#eName').value, phone: m.el.querySelector('#ePhone').value, orderIds });
+      m.close(); toast('Driver updated'); refresh();
+    } catch (e) { m.el.querySelector('#eErr').textContent = e.message; }
+  };
+}
+
+function addTrip(presetDriverId) {
+  if (!S.drivers.length) return toast('Add a driver first', true);
+  const did = presetDriverId || S.drivers[0].id;
+  const m = openModal(`
+    <h3>Add trip</h3>
+    <label>Driver</label><select id="tDriver">${S.drivers.map((d) => `<option value="${d.id}" ${d.id === did ? 'selected' : ''}>${esc(d.name)} (${esc(d.phone)})</option>`).join('')}</select>
+    <label>Outlets for this trip</label><div id="picker">${outletPicker(did, 'trip')}</div>
+    <div id="tErr" class="err-text"></div>
+    <div class="row" style="margin-top:16px;justify-content:flex-end"><button data-close>Cancel</button><button class="primary" id="tSave">Create trip</button></div>`);
+  const sel = m.el.querySelector('#tDriver');
+  sel.onchange = () => { m.el.querySelector('#picker').innerHTML = outletPicker(sel.value, 'trip'); };
+  m.el.querySelector('#tSave').onclick = async () => {
+    const orderIds = [...m.el.querySelectorAll('#picker input:checked')].map((x) => x.value);
+    try { await api('POST', `/api/ops/drivers/${sel.value}/trips`, { orderIds }); m.close(); toast('Trip created'); refresh(); }
+    catch (e) { m.el.querySelector('#tErr').textContent = e.message; }
+  };
+}
+
+function addOutletModal() {
+  const m = openModal(`
+    <h3>Add outlet</h3>
+    <label>Outlet name</label><input id="oName">
+    <label>Customer name</label><input id="oCust">
+    <label>Customer phone</label><input id="oPhone" inputmode="tel" placeholder="Gets the confirmation link and OTP screen">
+    <div id="oErr" class="err-text"></div>
+    <div class="row" style="margin-top:16px;justify-content:flex-end"><button data-close>Cancel</button><button class="primary" id="oSave">Add outlet</button></div>`);
+  m.el.querySelector('#oSave').onclick = async () => {
+    try {
+      await api('POST', '/api/ops/outlets', { name: m.el.querySelector('#oName').value, customerName: m.el.querySelector('#oCust').value, customerPhone: m.el.querySelector('#oPhone').value });
+      m.close(); toast('Outlet added'); refresh();
+    } catch (e) { m.el.querySelector('#oErr').textContent = e.message; }
+  };
+}
+
+function addOrderModal() {
+  const m = openModal(`
+    <h3>Add order</h3>
+    <label>Outlet</label><select id="rOutlet">${S.outlets.map((o) => `<option value="${o.id}">${esc(o.name)} (${esc(o.customerName)})</option>`).join('')}</select>
+    <label>Invoice number <span class="muted">(optional)</span></label><input id="rInv" placeholder="Auto-generated if empty">
+    <label>Items <span class="muted">(one per line: SKU name, Qty)</span></label>
+    <textarea id="rLines" rows="5" placeholder="Tomato Hybrid (kg), 20&#10;Onion Nashik (kg), 15"></textarea>
+    <div id="rErr" class="err-text"></div>
+    <div class="row" style="margin-top:16px;justify-content:flex-end"><button data-close>Cancel</button><button class="primary" id="rSave">Add order</button></div>`);
+  m.el.querySelector('#rSave').onclick = async () => {
+    const lines = m.el.querySelector('#rLines').value.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
+      const i = l.lastIndexOf(','); return { sku: l.slice(0, i).trim(), qty: l.slice(i + 1).trim() };
+    });
+    try {
+      await api('POST', '/api/ops/orders', { outletId: m.el.querySelector('#rOutlet').value, invoiceNo: m.el.querySelector('#rInv').value, lines });
+      m.close(); toast('Order added'); refresh();
+    } catch (e) { m.el.querySelector('#rErr').textContent = e.message; }
+  };
+}
+
+document.getElementById('addDriverBtn').onclick = addDriverModal;
+document.getElementById('resetBtn').onclick = async () => {
+  if (!confirm('Reset test data? All deliveries, trips, invoices and the message log are cleared and the sample orders are loaded again. Drivers and their links stay the same.')) return;
+  try { await api('POST', '/api/ops/reset'); toast('Test data reset'); refresh(); } catch (e) { toast(e.message, true); }
+};
+document.getElementById('addTripBtn').onclick = () => addTrip();
+document.getElementById('addOutletBtn').onclick = addOutletModal;
+document.getElementById('addOrderBtn').onclick = addOrderModal;
+
+refresh();
+setInterval(() => { if (!modalOpen) refresh().catch(() => {}); }, 4000);
+</script>
+</body></html>
