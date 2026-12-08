@@ -74,8 +74,8 @@ function render() {
     <tr>
       <td><b>${esc(d.name)}</b><div class="muted">${d.completedCount} delivered</div></td>
       <td>${esc(d.phone)}</td>
-      <td><div class="chips">${d.openOrders.length ? d.openOrders.map((o) => o.status === 'accepted'
-        ? `<button class="pill ${o.status}" style="cursor:pointer;border:0" title="${esc(o.invoiceNo)} · Customer accepted. Click to enter the OTP for the driver" onclick="opsOtp('${o.id}')">${esc(o.outletName)} · Enter OTP</button>`
+      <td><div class="chips">${d.openOrders.length ? d.openOrders.map((o) => OTP_STATES.includes(o.status)
+        ? `<button class="pill ${o.status}" style="cursor:pointer;border:0" title="${esc(o.invoiceNo)} · ${STATUS_LABEL[o.status]}. Click to enter the OTP for the driver" onclick="opsOtp('${o.id}')">${esc(o.outletName)} · Enter OTP</button>`
         : `<span class="pill ${o.status}" title="${esc(o.invoiceNo)} · ${STATUS_LABEL[o.status]}">${esc(o.outletName)}</span>`).join('') : '<span class="muted">None</span>'}</div></td>
       <td><div class="link">${esc(d.link)}</div>
         <div class="row" style="margin-top:6px"><button class="small" onclick="copyLink('${d.id}')">Copy</button><a class="btn small" href="${esc(d.link)}" target="_blank">Open</a><button class="small" onclick="resend('${d.id}')">Resend SMS/WhatsApp</button></div></td>
@@ -88,7 +88,7 @@ function render() {
       <td>${esc(o.outletName)}<div class="muted">${esc(o.customerName)}</div></td>
       <td>${o.lines.map((l) => `${esc(l.sku)} × ${l.qty}${l.returns ? ` <span class="muted">(ret ${l.returns})</span>` : ''}`).join('<br>')}</td>
       <td>${esc(o.driverName || '–')}</td>
-      <td>${pill(o.status)}${o.status === 'accepted' ? `<div style="margin-top:6px"><button class="small primary" onclick="opsOtp('${o.id}')">Enter OTP</button></div>` : ''}${o.otpEnteredBy ? `<div class="muted">OTP entered by ${esc(o.otpEnteredBy)}</div>` : ''}</td>
+      <td>${pill(o.status)}${OTP_STATES.includes(o.status) ? `<div style="margin-top:6px"><button class="small primary" onclick="opsOtp('${o.id}')">Enter OTP</button></div>` : ''}${o.otpEnteredBy ? `<div class="muted">OTP entered by ${esc(o.otpEnteredBy)}</div>` : ''}</td>
       <td class="hide-sm"><a class="link" href="${esc(o.customerLink)}" target="_blank">Open customer view</a>${o.invoiceLink ? `<br><a class="link" href="${esc(o.invoiceLink)}" target="_blank">View signed invoice</a>` : ''}</td>
     </tr>`).join('');
 
@@ -138,9 +138,19 @@ function openModal(html) {
 }
 
 // Ops enters the customer's OTP on the driver's behalf. Same check as the driver portal.
-function opsOtp(id) {
+// The button shows once the driver has handed over (waiting for customer) or the customer has accepted,
+// so it is there even if the driver closed their app. We reload first because the page does not auto refresh.
+const OTP_STATES = ['awaiting_customer', 'accepted'];
+async function opsOtp(id) {
+  try { await refresh(); } catch (e) { return toast(e.message, true); }
   const o = S.orders.find((x) => x.id === id);
-  if (!o) return;
+  if (!o) return toast('Order not found', true);
+  if (o.status === 'completed') return toast(`${o.invoiceNo} is already delivered.`);
+  if (o.status !== 'accepted') {
+    return toast(o.status === 'awaiting_customer'
+      ? `${o.customerName || 'The customer'} has not accepted ${o.invoiceNo} yet, so there is no OTP. Ask them to open their link and accept.`
+      : `${o.invoiceNo} is not ready for OTP (${STATUS_LABEL[o.status] || o.status}).`, true);
+  }
   const m = openModal(`
     <h3>Enter OTP for ${esc(o.invoiceNo)}</h3>
     <p class="muted">${esc(o.outletName)} · ${esc(o.customerName)} · Driver: ${esc(o.driverName || '–')}<br>
@@ -284,6 +294,8 @@ document.getElementById('addOrderBtn').onclick = addOrderModal;
 
 // No auto refresh: the page loads fresh data after each action, or when Refresh is clicked.
 document.getElementById('refreshBtn').onclick = () => refresh().then(() => toast('Updated')).catch((e) => toast(e.message, true));
+// Load fresh data when Ops comes back to this tab (not a timer), unless a form is open.
+window.addEventListener('focus', () => { if (!modalOpen) refresh().catch(() => {}); });
 refresh();
 </script>
 </body></html>
