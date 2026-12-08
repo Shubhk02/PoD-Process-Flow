@@ -6,7 +6,7 @@ Three web portals in one small Node.js app, with no packages to install:
 |---|---|---|
 | Ops dashboard | `/ops` | Ops team: drivers, outlets, trips, links |
 | Driver portal | `/d/<driver-token>` | Driver: one private link per driver |
-| Customer portal | `/c/<order-token>` | Customer: one private link per order (invoice) |
+| Customer portal | `/c/<outlet-token>` | Customer: one permanent link per outlet, listing all its deliveries and invoices (old per-order links still work) |
 
 ## Run it
 
@@ -49,7 +49,7 @@ Storage note: everything is one JSON document, which is fine for hundreds of del
 
 1. In the Ops dashboard, click **Open** next to *Suresh Gowda* to open his driver portal.
 2. In the driver portal, click **Click here** on an outlet, enter returns, click **Acknowledge**. The screen shows *Waiting for customer confirmation*.
-3. In Ops, go to **Orders & Outlets** and click **Open customer view** on that invoice.
+3. In Ops, go to **Orders & Outlets** and click **Open customer view** on that invoice (or open the outlet's link under **Outlets**, which lists all its deliveries).
 4. As the customer, click **Reject** (the driver screen goes back to the returns form with the reason), or **Accept** (a 4-digit OTP pops up).
 5. Back on the driver screen, the **Enter OTP** popup appears. Enter the OTP. The POD is completed, and the customer screen changes to *Delivery completed* with a link to the signed invoice (also under **My invoices**).
 

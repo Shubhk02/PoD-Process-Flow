@@ -12,6 +12,12 @@ function toast(msg, isErr) {
 const STATUS_LABEL = { unassigned: 'Unassigned', assigned: 'To deliver', awaiting_customer: 'Waiting for customer', rejected: 'Rejected by customer', accepted: 'Enter OTP', completed: 'Delivered' };
 const pill = (s) => `<span class="pill ${s}">${STATUS_LABEL[s] || s}</span>`;
 const lastSeg = () => location.pathname.split('/').filter(Boolean).pop();
+// Auto refresh helpers: run fn when the page comes back to the foreground or the phone reconnects.
+function onBackOnline(fn) {
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) fn(); });
+  window.addEventListener('online', () => fn());
+}
+const clockTime = () => new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 function modal(html) {
   const back = document.createElement('div'); back.className = 'modal-back';
   back.innerHTML = `<div class="modal">${html}</div>`;

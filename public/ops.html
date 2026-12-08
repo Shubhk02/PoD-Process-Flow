@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Ninjacart POD · Ops Dashboard</title><link rel="icon" href="/static/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/static/style.css"></head>
 <body>
-<header class="bar"><span class="brand"><img src="/static/logo.png" alt="Ninjacart" onload="this.nextElementSibling.hidden=true" onerror="this.remove()"><span class="wordmark">ninjacart</span></span><h1>POD Ops Dashboard</h1><span class="spacer"></span><span class="sub" id="summary"></span><button class="small" id="resetBtn" title="Clear all deliveries and activity">Reset test data</button></header>
+<header class="bar"><span class="brand"><img src="/static/logo.png" alt="Ninjacart" onload="this.nextElementSibling.hidden=true" onerror="this.remove()"><span class="wordmark">ninjacart</span></span><h1>POD Ops Dashboard</h1><span class="spacer"></span><span class="sub" id="summary"></span><span class="sub" id="liveStamp" title="This page refreshes on its own every few seconds" style="margin:0 10px"></span><button class="small" id="resetBtn" title="Clear all deliveries and activity">Reset test data</button></header>
 <main>
   <div id="providerBanner"></div>
   <div class="tabs">
@@ -29,6 +29,13 @@
         <thead><tr><th>Invoice</th><th>Outlet / customer</th><th>Items</th><th>Driver</th><th>Status</th><th class="hide-sm">Customer link</th></tr></thead>
         <tbody id="orderRows"></tbody></table></div>
     </div>
+    <div class="card">
+      <h2>Outlets</h2>
+      <p class="muted" style="margin-top:-6px">Each outlet has one permanent customer link. It shows all of that outlet's deliveries and invoices, and is sent to the customer when a delivery arrives.</p>
+      <div style="overflow-x:auto"><table>
+        <thead><tr><th>Outlet / customer</th><th>Phone</th><th>Customer link</th></tr></thead>
+        <tbody id="outletRows"></tbody></table></div>
+    </div>
   </section>
 
   <section id="tab-messages" hidden>
@@ -50,9 +57,13 @@ document.querySelectorAll('.tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('main > section').forEach((s) => s.hidden = s.id !== 'tab-' + b.dataset.tab);
 });
 
+let lastJson = '';
 async function refresh() {
-  S = await api('GET', '/api/ops/state');
-  render();
+  const data = await api('GET', '/api/ops/state');
+  const json = JSON.stringify(data);
+  S = data;
+  if (json !== lastJson) { lastJson = json; render(); } // only redraw when something changed
+  document.getElementById('liveStamp').textContent = `● Live · updated ${clockTime()}`;
 }
 
 function render() {
@@ -85,6 +96,12 @@ function render() {
       <td class="hide-sm"><a class="link" href="${esc(o.customerLink)}" target="_blank">Open customer view</a>${o.invoiceLink ? `<br><a class="link" href="${esc(o.invoiceLink)}" target="_blank">View signed invoice</a>` : ''}</td>
     </tr>`).join('');
 
+  document.getElementById('outletRows').innerHTML = S.outlets.map((o) => `
+    <tr><td><b>${esc(o.name)}</b><div class="muted">${esc(o.customerName)}</div></td><td>${esc(o.customerPhone || '–')}</td>
+      <td><div class="link">${esc(o.link)}</div>
+        <div class="row" style="margin-top:6px"><button class="small" onclick="copyText('${esc(o.link)}')">Copy</button><a class="btn small" href="${esc(o.link)}" target="_blank">Open</a></div></td></tr>`).join('')
+    || `<tr><td colspan="3" class="muted">No outlets yet.</td></tr>`;
+
   document.getElementById('msgRows').innerHTML = S.messages.map((m) => `
     <tr><td class="muted">${new Date(m.at).toLocaleString()}</td><td>${m.channel === 'sms' ? 'SMS' : 'WhatsApp'}</td><td>${esc(m.to)}</td>
     <td style="max-width:420px">${esc(m.body)}</td><td><span class="pill ${m.status}">${m.status.replace('_', ' ')}</span><div class="muted">${esc(m.detail)}</div></td></tr>`).join('')
@@ -93,6 +110,7 @@ function render() {
 
 const driver = (id) => S.drivers.find((d) => d.id === id);
 
+function copyText(t) { navigator.clipboard.writeText(t).then(() => toast('Link copied')); }
 function copyLink(id) { navigator.clipboard.writeText(driver(id).link).then(() => toast('Link copied')); }
 
 async function resend(id) {
@@ -268,7 +286,11 @@ document.getElementById('addTripBtn').onclick = () => addTrip();
 document.getElementById('addOutletBtn').onclick = addOutletModal;
 document.getElementById('addOrderBtn').onclick = addOrderModal;
 
+// Auto refresh every 4s. Paused while a pop-up is open (so typed OTP / form values are never wiped)
+// and while the tab is in the background; refreshes at once when you come back to the tab.
+const poll = () => { if (!modalOpen && !document.hidden) refresh().catch(() => { document.getElementById('liveStamp').textContent = '○ Offline · retrying'; }); };
 refresh();
-setInterval(() => { if (!modalOpen) refresh().catch(() => {}); }, 4000);
+setInterval(poll, 4000);
+onBackOnline(poll);
 </script>
 </body></html>

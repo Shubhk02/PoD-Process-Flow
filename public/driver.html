@@ -12,6 +12,8 @@ const app = document.getElementById('app');
 let pollTimer = null;
 let otpModal = null;
 let lastStatus = null;
+let lastListKey = null;
+let seq = 0; // ignore replies that arrive after a newer request (avoids flicker)
 
 const currentOrderId = () => new URLSearchParams(location.hash.slice(1)).get('o');
 window.addEventListener('hashchange', route);
@@ -21,15 +23,35 @@ function stopPoll() { clearTimeout(pollTimer); pollTimer = null; }
 function closeOtp() { if (otpModal) { otpModal.close(); otpModal = null; } }
 
 async function route() {
-  stopPoll(); closeOtp(); lastStatus = null;
-  const oid = currentOrderId();
-  document.getElementById('backBtn').hidden = !oid;
-  try { oid ? await showOrder(oid) : await showList(); }
-  catch (e) { app.innerHTML = `<div class="banner err">${esc(e.message)}</div>`; }
+  stopPoll(); closeOtp(); lastStatus = null; lastListKey = null;
+  document.getElementById('backBtn').hidden = !currentOrderId();
+  await load(true);
 }
 
+// Auto refresh: the list every 8s, an open delivery every 3s. A screen is only redrawn when its
+// status changes, so returns the driver is typing and the OTP box are kept.
+async function load(first) {
+  stopPoll();
+  const oid = currentOrderId();
+  if (!first && document.hidden) { pollTimer = setTimeout(load, 3000); return; }
+  try { oid ? await showOrder(oid) : await showList(); }
+  catch (e) {
+    const offline = e instanceof TypeError || !navigator.onLine;
+    if (first || !offline) { closeOtp(); app.innerHTML = `<div class="banner err">${esc(offline ? "You're offline. Retrying…" : e.message)}</div>`; }
+    if (offline) pollTimer = setTimeout(load, 5000);
+    return;
+  }
+  if (!(oid && lastStatus === 'completed')) pollTimer = setTimeout(load, oid ? 3000 : 8000);
+}
+onBackOnline(() => { if (!(currentOrderId() && lastStatus === 'completed')) load(); });
+
 async function showList() {
+  const my = ++seq;
   const r = await api('GET', `/api/driver/${TOKEN}`);
+  if (my !== seq) return;
+  const key = JSON.stringify(r);
+  if (key === lastListKey) return;
+  lastListKey = key;
   document.getElementById('title').textContent = 'My deliveries';
   document.getElementById('subtitle').textContent = `Hi ${r.driver.name}`;
   const pending = r.stops.filter((s) => s.status !== 'completed');
@@ -43,15 +65,15 @@ async function showList() {
     <div class="card"><h2>Outlets to deliver (${pending.length})</h2>
       ${pending.map(item).join('') || '<p class="muted">No pending deliveries. You are all done.</p>'}</div>
     ${done.length ? `<div class="card"><h2>Delivered (${done.length})</h2>${done.map(item).join('')}</div>` : ''}`;
-  pollTimer = setTimeout(route, 10000); // same link, fresh data: picks up new outlets/trips from Ops
 }
 
 async function showOrder(oid) {
+  const my = ++seq;
   const o = await api('GET', `/api/driver/${TOKEN}/orders/${oid}`);
+  if (my !== seq) return;
   document.getElementById('title').textContent = o.outletName;
   document.getElementById('subtitle').textContent = `${o.invoiceNo} · ${o.customerName}`;
   if (o.status !== lastStatus) { lastStatus = o.status; renderOrder(o); }
-  if (['awaiting_customer', 'accepted'].includes(o.status)) pollTimer = setTimeout(() => showOrder(oid).catch(() => { pollTimer = setTimeout(() => showOrder(oid), 3000); }), 2500);
 }
 
 function renderOrder(o) {
@@ -110,7 +132,7 @@ function renderReturnsForm(o) {
     ev.target.disabled = true;
     try {
       await api('POST', `/api/driver/${TOKEN}/orders/${o.id}/acknowledge`, { returns: inputs.map((x) => x.value) });
-      lastStatus = null; await showOrder(o.id);
+      lastStatus = null; await load();
     } catch (e) { document.getElementById('formErr').textContent = e.message; ev.target.disabled = false; }
   };
 }
@@ -132,7 +154,7 @@ function openOtp(oid) {
     ev.target.disabled = true;
     try {
       await api('POST', `/api/driver/${TOKEN}/orders/${oid}/verify-otp`, { otp: inp.value });
-      stopPoll(); lastStatus = null; await showOrder(oid);
+      lastStatus = null; await load();
     } catch (e) {
       el.querySelector('#otpErr').textContent = e.message; ev.target.disabled = false; inp.select();
     }
