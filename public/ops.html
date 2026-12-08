@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Ninjacart POD · Ops Dashboard</title><link rel="icon" href="/static/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/static/style.css"></head>
 <body>
-<header class="bar"><span class="brand"><img src="/static/logo.png" alt="Ninjacart" onload="this.nextElementSibling.hidden=true" onerror="this.remove()"><span class="wordmark">ninjacart</span></span><h1>POD Ops Dashboard</h1><span class="spacer"></span><span class="sub" id="summary"></span><span class="sub" id="liveStamp" title="This page refreshes on its own every few seconds" style="margin:0 10px"></span><button class="small" id="resetBtn" title="Clear all deliveries and activity">Reset test data</button></header>
+<header class="bar"><span class="brand"><img src="/static/logo.png" alt="Ninjacart" onload="this.nextElementSibling.hidden=true" onerror="this.remove()"><span class="wordmark">ninjacart</span></span><h1>POD Ops Dashboard</h1><span class="spacer"></span><span class="sub" id="summary"></span><button class="small" id="refreshBtn" title="Load the latest data" style="margin:0 8px">↻ Refresh</button><button class="small" id="resetBtn" title="Clear all deliveries and activity">Reset test data</button></header>
 <main>
   <div id="providerBanner"></div>
   <div class="tabs">
@@ -57,13 +57,9 @@ document.querySelectorAll('.tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('main > section').forEach((s) => s.hidden = s.id !== 'tab-' + b.dataset.tab);
 });
 
-let lastJson = '';
 async function refresh() {
-  const data = await api('GET', '/api/ops/state');
-  const json = JSON.stringify(data);
-  S = data;
-  if (json !== lastJson) { lastJson = json; render(); } // only redraw when something changed
-  document.getElementById('liveStamp').textContent = `● Live · updated ${clockTime()}`;
+  S = await api('GET', '/api/ops/state');
+  render();
 }
 
 function render() {
@@ -286,11 +282,8 @@ document.getElementById('addTripBtn').onclick = () => addTrip();
 document.getElementById('addOutletBtn').onclick = addOutletModal;
 document.getElementById('addOrderBtn').onclick = addOrderModal;
 
-// Auto refresh every 4s. Paused while a pop-up is open (so typed OTP / form values are never wiped)
-// and while the tab is in the background; refreshes at once when you come back to the tab.
-const poll = () => { if (!modalOpen && !document.hidden) refresh().catch(() => { document.getElementById('liveStamp').textContent = '○ Offline · retrying'; }); };
+// No auto refresh: the page loads fresh data after each action, or when Refresh is clicked.
+document.getElementById('refreshBtn').onclick = () => refresh().then(() => toast('Updated')).catch((e) => toast(e.message, true));
 refresh();
-setInterval(poll, 4000);
-onBackOnline(poll);
 </script>
 </body></html>

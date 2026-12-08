@@ -74,7 +74,7 @@ async function showList() {
   app.innerHTML = `
     ${action ? `<div class="banner info">${action === 1 ? 'A delivery has' : `${action} deliveries have`} arrived. Please check the items and returns, then accept.</div>` : ''}
     <div class="card"><h2>Deliveries (${r.deliveries.length})</h2>
-      ${r.deliveries.map(card).join('') || '<p class="muted">No deliveries on the way right now. This page updates by itself when one is sent.</p>'}</div>
+      ${r.deliveries.map(card).join('') || '<p class="muted">No deliveries on the way right now.</p>'}</div>
     ${r.completedCount ? `<p class="center"><a href="#invoices">See ${r.completedCount} completed invoice${r.completedCount > 1 ? 's' : ''} →</a></p>` : ''}`;
 }
 
@@ -198,13 +198,12 @@ async function showInvoice(id) {
 }
 
 // ---------- routing + auto refresh ----------
-// Deliveries list every 4s, an open delivery every 3s, invoices every 15s. A screen is only redrawn
-// when something changed, so an open pop-up (OTP, reject reason) is never wiped.
+// No auto refresh of the lists. Only an open delivery keeps checking (every 3s) until it is completed,
+// so the customer sees it arrive and the driver's OTP step goes through. Redrawn only when it changes.
 async function load(first) {
   clearTimeout(timer);
   const v = view();
-  if (v === 'invoice' && !first) return; // a single invoice never changes
-  if (!first && document.hidden) { timer = setTimeout(load, 3000); return; }
+  if (!first && v !== 'order') return;
   let o = null;
   try {
     if (v === 'list') await showList();
@@ -224,8 +223,7 @@ async function load(first) {
     if (offline) timer = setTimeout(load, 5000);
     return;
   }
-  if (v === 'order' && o && o.status === 'completed') return;
-  if (v !== 'invoice') timer = setTimeout(load, v === 'order' ? 3000 : v === 'list' ? 4000 : 15000);
+  if (v === 'order' && o && o.status !== 'completed') timer = setTimeout(load, 3000);
 }
 
 function route() {
@@ -233,7 +231,6 @@ function route() {
   app.innerHTML = '<div class="spinner"></div>';
   load(true);
 }
-onBackOnline(() => load());
 if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
 route();
 </script>
