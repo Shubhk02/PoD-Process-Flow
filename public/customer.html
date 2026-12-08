@@ -135,7 +135,7 @@ async function renderInvoice(id) {
     ${itemsTable(i.lines, true)}
     ${i.pod ? `<div class="esign"><div class="muted">Digitally signed by customer</div>
       <div class="esign-name">${esc(i.customerName)}</div>
-      <div style="font-size:13px">Accepted ${fmt(p.acceptedAt)} · verified by OTP ${fmt(p.completedAt)}</div></div>` : ''}
+      <div style="font-size:13px">Accepted ${fmt(p.acceptedAt)} · verified by OTP ${fmt(p.completedAt)}${p.otpEnteredBy ? ` (entered by ${esc(p.otpEnteredBy)})` : ''}</div></div>` : ''}
     ${!i.pod ? '<div class="banner warn" style="margin-top:14px">This delivery was completed before digital signing was turned on, so it has no signature.</div>' : `<div class="stamp ${p.valid ? '' : 'bad'}">
       <b>${p.valid ? '✔ Digitally signed by Ninjacart POD' : '✖ Signature check failed: this invoice was changed after signing'}</b>
       <div style="font-size:14px;margin-top:4px">Delivery accepted by the customer and confirmed by OTP on ${fmt(p.completedAt)}.</div>
