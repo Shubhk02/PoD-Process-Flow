@@ -74,8 +74,8 @@ function render() {
     <tr>
       <td><b>${esc(d.name)}</b><div class="muted">${d.completedCount} delivered</div></td>
       <td>${esc(d.phone)}</td>
-      <td><div class="chips">${d.openOrders.length ? d.openOrders.map((o) => OTP_STATES.includes(o.status)
-        ? `<button class="pill ${o.status}" style="cursor:pointer;border:0" title="${esc(o.invoiceNo)} · ${STATUS_LABEL[o.status]}. Click to enter the OTP for the driver" onclick="opsOtp('${o.id}')">${esc(o.outletName)} · Enter OTP</button>`
+      <td><div class="chips">${d.openOrders.length ? d.openOrders.map((o) => ACK_STATES.includes(o.status)
+        ? `<button class="pill ${o.status}" style="cursor:pointer;border:0" title="${esc(o.invoiceNo)} · ${STATUS_LABEL[o.status]}. Click to acknowledge returns and enter the OTP for the driver" onclick="opsAck('${o.id}')">${esc(o.outletName)} · ${ackLabel(o)}</button>`
         : `<span class="pill ${o.status}" title="${esc(o.invoiceNo)} · ${STATUS_LABEL[o.status]}">${esc(o.outletName)}</span>`).join('') : '<span class="muted">None</span>'}</div></td>
       <td><div class="link">${esc(d.link)}</div>
         <div class="row" style="margin-top:6px"><button class="small" onclick="copyLink('${d.id}')">Copy</button><a class="btn small" href="${esc(d.link)}" target="_blank">Open</a><button class="small" onclick="resend('${d.id}')">Resend SMS/WhatsApp</button></div></td>
@@ -88,7 +88,7 @@ function render() {
       <td>${esc(o.outletName)}<div class="muted">${esc(o.customerName)}</div></td>
       <td>${o.lines.map((l) => `${esc(l.sku)} × ${l.qty}${l.returns ? ` <span class="muted">(ret ${l.returns})</span>` : ''}`).join('<br>')}</td>
       <td>${esc(o.driverName || '–')}</td>
-      <td>${pill(o.status)}${OTP_STATES.includes(o.status) ? `<div style="margin-top:6px"><button class="small primary" onclick="opsOtp('${o.id}')">Enter OTP</button></div>` : ''}${o.otpEnteredBy ? `<div class="muted">OTP entered by ${esc(o.otpEnteredBy)}</div>` : ''}</td>
+      <td>${pill(o.status)}${o.driverId && ACK_STATES.includes(o.status) ? `<div style="margin-top:6px"><button class="small primary" onclick="opsAck('${o.id}')">${ackLabel(o)}</button></div>` : ''}${o.otpEnteredBy ? `<div class="muted">OTP entered by ${esc(o.otpEnteredBy)}</div>` : ''}</td>
       <td class="hide-sm"><a class="link" href="${esc(o.customerLink)}" target="_blank">Open customer view</a>${o.invoiceLink ? `<br><a class="link" href="${esc(o.invoiceLink)}" target="_blank">View signed invoice</a>` : ''}</td>
     </tr>`).join('');
 
@@ -137,46 +137,106 @@ function openModal(html) {
   return m;
 }
 
-// Ops enters the customer's OTP on the driver's behalf. Same check as the driver portal.
-// The button shows once the driver has handed over (waiting for customer) or the customer has accepted,
-// so it is there even if the driver closed their app. We reload first because the page does not auto refresh.
-const OTP_STATES = ['awaiting_customer', 'accepted'];
-async function opsOtp(id) {
-  try { await refresh(); } catch (e) { return toast(e.message, true); }
-  const o = S.orders.find((x) => x.id === id);
-  if (!o) return toast('Order not found', true);
-  if (o.status === 'completed') return toast(`${o.invoiceNo} is already delivered.`);
-  if (o.status !== 'accepted') {
-    return toast(o.status === 'awaiting_customer'
-      ? `${o.customerName || 'The customer'} has not accepted ${o.invoiceNo} yet, so there is no OTP. Ask them to open their link and accept.`
-      : `${o.invoiceNo} is not ready for OTP (${STATUS_LABEL[o.status] || o.status}).`, true);
+// Ops does the driver's steps on their behalf (e.g. the driver's phone is dead):
+// 1) enter returns and Acknowledge, 2) wait for the customer to accept, 3) enter the OTP.
+// Same rules and API checks as the driver portal; each step is logged as done by Ops.
+const ACK_STATES = ['assigned', 'rejected', 'awaiting_customer', 'accepted'];
+const ackLabel = (o) => ['assigned', 'rejected'].includes(o.status) ? 'Acknowledge' : o.status === 'accepted' ? 'Enter OTP' : 'Acknowledged · waiting';
+async function opsAck(id) {
+  let o;
+  try { o = await api('GET', `/api/ops/orders/${id}`); } catch (e) { return toast(e.message, true); }
+  if (o.status === 'completed') { refresh(); return toast(`${o.invoiceNo} is already delivered.`); }
+  if (!ACK_STATES.includes(o.status)) { refresh(); return toast(`${o.invoiceNo} is not ready (${STATUS_LABEL[o.status] || o.status}).`, true); }
+  const m = openModal('<div id="ackBody"></div>');
+  const body = m.el.querySelector('#ackBody');
+  let timer = null, closed = false, shown = null;
+  const close = m.close;
+  m.close = () => { closed = true; clearTimeout(timer); close(); refresh().catch(() => {}); };
+  const head = () => `<h3>${esc(o.invoiceNo)} · ${esc(o.outletName)}</h3>
+    <p class="muted" style="margin-top:-6px">${esc(o.customerName)} · Driver: ${esc(o.driverName || '–')} · done by Ops on the driver's behalf</p>`;
+  const nameField = () => `<label>Your name (for the record, optional)</label><input id="aBy" maxlength="60" placeholder="e.g. Ravi, Ops" value="${esc(localStorage.getItem('opsName') || '')}">`;
+  const byName = () => { const v = (body.querySelector('#aBy') || {}).value || ''; localStorage.setItem('opsName', v.trim()); return v; };
+  const bindClose = () => body.querySelectorAll('[data-close]').forEach((b) => b.onclick = m.close);
+
+  function show() {
+    if (closed) return;
+    clearTimeout(timer);
+    if (o.status === shown) return poll();
+    shown = o.status;
+    if (o.status === 'assigned' || o.status === 'rejected') return returnsStep();
+    if (o.status === 'awaiting_customer') return waitStep();
+    if (o.status === 'accepted') return otpStep();
+    if (o.status === 'completed') { m.close(); return toast(`${o.invoiceNo} delivered. Proof of delivery recorded.`); }
   }
-  const m = openModal(`
-    <h3>Enter OTP for ${esc(o.invoiceNo)}</h3>
-    <p class="muted">${esc(o.outletName)} · ${esc(o.customerName)} · Driver: ${esc(o.driverName || '–')}<br>
-      Ask the customer (or the driver) for the 4-digit OTP on the customer's screen. This completes the delivery and is logged as entered by Ops.</p>
-    <input class="otp-input" id="oOtp" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="••••">
-    <label>Your name (for the record, optional)</label><input id="oBy" maxlength="60" placeholder="e.g. Ravi, Ops">
-    <div id="oErr" class="err-text"></div>
-    <div class="muted" style="margin-top:4px">${o.otpAttemptsLeft} attempts left before the customer must accept again.</div>
-    <div class="row" style="margin-top:16px;justify-content:flex-end"><button data-close>Cancel</button><button class="primary" id="oSubmit">Verify &amp; complete</button></div>`);
-  const inp = m.el.querySelector('#oOtp'), by = m.el.querySelector('#oBy'), err = m.el.querySelector('#oErr');
-  by.value = localStorage.getItem('opsName') || '';
-  inp.focus();
-  inp.oninput = () => { inp.value = inp.value.replace(/\D/g, '').slice(0, 4); err.textContent = ''; };
-  inp.onkeydown = (e) => { if (e.key === 'Enter') m.el.querySelector('#oSubmit').click(); };
-  m.el.querySelector('#oSubmit').onclick = async (ev) => {
-    if (!/^\d{4}$/.test(inp.value)) { err.textContent = 'Enter all 4 digits'; return; }
-    ev.target.disabled = true;
-    localStorage.setItem('opsName', by.value.trim());
-    try {
-      await api('POST', `/api/ops/orders/${id}/verify-otp`, { otp: inp.value, enteredBy: by.value });
-      m.close(); toast(`${o.invoiceNo} delivered. OTP verified by Ops.`); refresh();
-    } catch (e) {
-      err.textContent = e.message; ev.target.disabled = false; inp.select();
-      if (/Too many|not accepted/.test(e.message)) refresh().catch(() => {});
-    }
-  };
+  function poll() {
+    if (closed || !['awaiting_customer', 'accepted'].includes(o.status)) return;
+    timer = setTimeout(async () => { try { o = await api('GET', `/api/ops/orders/${id}`); } catch (e) {} show(); }, 2500);
+  }
+
+  function returnsStep() {
+    body.innerHTML = `${head()}
+      ${o.status === 'rejected' ? `<div class="banner err"><b>Customer rejected the details.</b>${o.rejectReason ? `<br>Reason: ${esc(o.rejectReason)}` : ''}<br>Check the returns and acknowledge again.</div>` : ''}
+      <table><thead><tr><th>SKU name</th><th class="num">Qty</th><th class="num">Returns</th></tr></thead><tbody>
+      ${o.lines.map((l, i) => `<tr><td>${esc(l.sku)}</td><td class="num"><b>${l.qty}</b></td>
+        <td class="num"><input class="returns-input" data-qty="${l.qty}" inputmode="decimal" placeholder="0" value="${l.returns ? l.returns : ''}"><div class="err-text"></div></td></tr>`).join('')}
+      </tbody></table>
+      <p class="muted">Enter the quantity returned for each item. Leave empty if nothing is returned.</p>
+      ${nameField()}
+      <div id="aErr" class="err-text"></div>
+      <div class="row" style="margin-top:16px;justify-content:flex-end"><button data-close>Cancel</button><button class="primary" id="aAck">Acknowledge</button></div>`;
+    bindClose();
+    const inputs = [...body.querySelectorAll('.returns-input')];
+    const check = (inp) => {
+      const v = inp.value.trim(), qty = Number(inp.dataset.qty);
+      const err = v !== '' && !/^\d+(\.\d{1,2})?$/.test(v) ? 'Enter a number, 0 or more' : Number(v) > qty ? `Cannot be more than ${qty}` : '';
+      inp.classList.toggle('invalid', Boolean(err)); inp.nextElementSibling.textContent = err; return !err;
+    };
+    inputs.forEach((inp) => inp.oninput = () => check(inp));
+    if (inputs[0]) inputs[0].focus();
+    body.querySelector('#aAck').onclick = async (ev) => {
+      if (!inputs.map(check).every(Boolean)) return;
+      ev.target.disabled = true;
+      try { o = await api('POST', `/api/ops/orders/${id}/acknowledge`, { returns: inputs.map((x) => x.value), enteredBy: byName() }); show(); }
+      catch (e) { body.querySelector('#aErr').textContent = e.message; ev.target.disabled = false; }
+    };
+  }
+
+  function waitStep() {
+    body.innerHTML = `${head()}<div class="center"><div class="spinner"></div><h3>Waiting for customer confirmation…</h3>
+      <p class="muted">The customer has been sent their link to check the items and returns. Once they accept, they get an OTP and this box moves to OTP entry by itself.</p></div>
+      ${o.lines.some((l) => l.returns) ? `<p class="muted">Returns: ${o.lines.filter((l) => l.returns).map((l) => `${esc(l.sku)} ${l.returns}`).join(', ')}</p>` : ''}
+      <div class="row" style="margin-top:16px;justify-content:flex-end"><button data-close>Close</button></div>`;
+    bindClose();
+    poll();
+  }
+
+  function otpStep() {
+    body.innerHTML = `${head()}<h3>Customer accepted · enter OTP</h3>
+      <p class="muted">Ask the customer (or the driver) for the 4-digit OTP on the customer's screen. This completes the delivery and is logged as entered by Ops.</p>
+      <input class="otp-input" id="aOtp" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="••••">
+      ${nameField()}
+      <div id="aErr" class="err-text"></div>
+      <div class="muted" style="margin-top:4px">${o.otpAttemptsLeft} attempts left before the customer must accept again.</div>
+      <div class="row" style="margin-top:16px;justify-content:flex-end"><button data-close>Cancel</button><button class="primary" id="aSubmit">Verify &amp; complete</button></div>`;
+    bindClose();
+    const inp = body.querySelector('#aOtp'), err = body.querySelector('#aErr');
+    inp.focus();
+    inp.oninput = () => { inp.value = inp.value.replace(/\D/g, '').slice(0, 4); err.textContent = ''; };
+    inp.onkeydown = (e) => { if (e.key === 'Enter') body.querySelector('#aSubmit').click(); };
+    body.querySelector('#aSubmit').onclick = async (ev) => {
+      if (!/^\d{4}$/.test(inp.value)) { err.textContent = 'Enter all 4 digits'; return; }
+      ev.target.disabled = true;
+      try {
+        await api('POST', `/api/ops/orders/${id}/verify-otp`, { otp: inp.value, enteredBy: byName() });
+        o.status = 'completed'; show();
+      } catch (e) {
+        err.textContent = e.message; ev.target.disabled = false; inp.select();
+        if (/Too many|not accepted/.test(e.message)) { try { o = await api('GET', `/api/ops/orders/${id}`); } catch (x) {} show(); }
+      }
+    };
+    poll(); // notices if the driver or the customer changes the order meanwhile
+  }
+  show();
 }
 
 function addDriverModal() {
