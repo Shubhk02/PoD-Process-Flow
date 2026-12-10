@@ -53,6 +53,57 @@ Storage note: everything is one JSON document, which is fine for hundreds of del
 4. As the customer, click **Reject** (the driver screen goes back to the returns form with the reason), or **Accept** (a 4-digit OTP pops up).
 5. Back on the driver screen, the **Enter OTP** popup appears. Enter the OTP. The POD is completed, and the customer screen changes to *Delivery completed* with a link to the signed invoice (also under **My invoices**).
 
+## Trips (auto-grouped outlets)
+
+Instead of picking individual outlets for a driver, Ops can work with **trips**: an outlet is
+grouped into a trip automatically, and the whole trip is assigned to a driver in one go.
+
+- Click **Auto-generate trips** on the **Trips** tab. Every unassigned order (not yet on any trip)
+  is grouped into a draft trip by **area** — the default rule is the text after the last "-" in the
+  outlet's name (e.g. "Fresh Mart **- Koramangala**" → area "Koramangala"). An outlet with no "-" in
+  its name gets its own one-outlet trip. Click it again any time: new unassigned orders join the
+  matching draft trip; trips that already have a driver are untouched.
+- Each trip lists its stops in **priority order** (1, 2, 3…). Use the ↑/↓ arrows to reorder them;
+  Ops decides the delivery sequence before or after handing the trip to a driver.
+- **Assign trip to driver** moves every outlet in the trip to that driver at once (same checks as
+  assigning one outlet: an outlet already in progress with someone else can't be moved). This is
+  also the moment the driver is sent a message (SMS/WhatsApp) listing the trip's stops in order and
+  their driver portal link — the link and the outlet list are generated fresh and only sent then,
+  not when the trip is first grouped.
+- A draft trip (no driver yet) can be **dissolved** (its outlets go back to the unassigned pool) or
+  have its outlets changed via the API; once a trip has a driver its outlets are fixed but the order
+  can still be changed.
+- The **Drivers** tab's **Add trip** button still works the old way (pick individual outlets by
+  hand) if you'd rather not use auto-grouping for a particular driver.
+- The driver portal always shows stops in their trip's priority order; trip-less orders (added to a
+  driver the old way) come after, oldest first.
+
+## Driver location and invoice photo (at OTP entry)
+
+When the **driver** enters the OTP to complete a delivery, the driver portal also:
+
+- **Captures GPS location** (latitude/longitude, best-effort via the phone's browser geolocation).
+  If the driver's browser/device doesn't support or allow it, the delivery still completes — the
+  location is just left blank. Needs `https://` (or `localhost`) to work; plain `http://` on most
+  phones blocks geolocation.
+- **Requires a photo of the physical invoice**, taken with the phone's camera (the file picker opens
+  the camera directly on mobile). The photo is resized in the browser before upload (about 1000px
+  wide, JPEG) so it stays small.
+
+Both are shown in Ops, in **Orders & Outlets**, next to a completed order: **📍 Driver's location at
+OTP** (opens Google Maps) and **🧾 Download invoice photo**.
+When **Ops** enters the OTP on the driver's behalf (driver's phone is dead, see below), neither is
+captured — Ops isn't physically at the delivery, so there is nothing to capture.
+Photos are stored inside the same JSON document as everything else (Netlify Blobs, or `data/db.json`
+on your PC), so a large volume of photos will grow that document; fine for normal use, but for heavy
+volume move photos to separate file storage.
+
+## Driver's phone number on the customer page
+
+The customer portal shows the driver's name next to a tap-to-call phone number (`tel:` link) once
+a driver is assigned, on the delivery list, the "on the way" screen, the returns/accept screen and
+the OTP screen.
+
 ## Digitally signed invoices
 
 - The customer doesn't sign anything by hand. When they **Accept** and the driver enters the right OTP, the invoice is

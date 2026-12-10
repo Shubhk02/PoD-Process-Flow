@@ -65,7 +65,7 @@ async function showList() {
   const card = (o) => `
     <div class="outlet-item">
       <div style="flex:1"><div class="name">${esc(o.invoiceNo)}</div>
-        <div class="muted">${o.lines.length} items${o.driverName ? ` · Driver ${esc(o.driverName)}` : ''}</div>
+        <div class="muted">${o.lines.length} items${o.driverName ? ` · Driver ${esc(o.driverName)}${o.driverPhone ? ` (<a href="tel:${esc(o.driverPhone)}">${esc(o.driverPhone)}</a>)` : ''}` : ''}</div>
         <div style="margin-top:4px">${cpill(o.status)}</div>
         ${o.status === 'accepted' ? `<div class="otp" style="font-size:32px;text-align:left;margin:8px 0 0">${esc(o.otp)}</div>` : ''}</div>
       <a class="btn ${o.status === 'awaiting_customer' ? 'primary' : ''}" href="#o=${o.id}">${o.status === 'awaiting_customer' ? 'Check &amp; accept' : 'View'}</a>
@@ -89,6 +89,13 @@ async function showOrder() {
   return o;
 }
 
+// Driver name with a tap-to-call phone number, when known.
+function driverContact(o) {
+  if (!o.driverName) return '';
+  const call = o.driverPhone ? ` · <a href="tel:${esc(o.driverPhone)}">${esc(o.driverPhone)}</a>` : '';
+  return `<div class="muted" style="margin-top:4px">Driver: ${esc(o.driverName)}${call}</div>`;
+}
+
 function renderOrder(o) {
   if (o.status !== 'accepted') closeOtp();
   const back = `<div class="row" style="margin-bottom:10px"><a class="btn small" href="#">← All deliveries</a><span class="spacer"></span><b>${esc(o.invoiceNo)}</b></div>`;
@@ -96,6 +103,7 @@ function renderOrder(o) {
   const base = `/api/customer/${TOKEN}/orders/${o.id}`;
   if (o.status === 'awaiting_customer') {
     app.innerHTML = back + `<div class="banner info">Your delivery${driver} has arrived. Please check the items and returns below.</div>
+      ${driverContact(o)}
       <div class="card">${itemsTable(o.lines)}
         <div class="row" style="margin-top:16px;gap:12px"><button class="danger big" style="flex:1" id="rejectBtn">Reject</button>
         <button class="primary big" style="flex:1" id="acceptBtn">Accept</button></div></div>`;
@@ -117,7 +125,7 @@ function renderOrder(o) {
     return;
   }
   if (o.status === 'accepted') {
-    app.innerHTML = back + `<div class="card center"><h2>You accepted this delivery</h2><p class="muted">Share this OTP with the driver to complete the delivery.</p>
+    app.innerHTML = back + `<div class="card center">${driverContact(o)}<h2>You accepted this delivery</h2><p class="muted">Share this OTP with the driver to complete the delivery.</p>
       <div class="otp">${esc(o.otp)}</div><button class="big" id="showOtp">Show OTP again</button></div><div class="card">${itemsTable(o.lines)}</div>`;
     document.getElementById('showOtp').onclick = () => showOtp(o);
     return showOtp(o);
@@ -134,7 +142,7 @@ function renderOrder(o) {
       <p class="muted">The driver is correcting the returns. This page will update when they send them again.</p></div>`;
     return;
   }
-  app.innerHTML = back + `<div class="card center"><div class="big-icon">🚚</div><h2>Your delivery is on the way</h2>
+  app.innerHTML = back + `<div class="card center">${driverContact(o)}<div class="big-icon">🚚</div><h2>Your delivery is on the way</h2>
     <p class="muted">This page will become active when the driver arrives and sends the delivery details.</p></div>${`<div class="card">${itemsTable(o.lines)}</div>`}`;
 }
 

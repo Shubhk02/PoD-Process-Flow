@@ -114,23 +114,60 @@ function renderReturnsForm(o) {
   };
 }
 
+// Shrinks a captured photo to a JPEG data URL so it stays small enough to store (max ~1000px wide).
+function shrinkPhoto(file) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, 1000 / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      resolve(c.toDataURL('image/jpeg', 0.6));
+    };
+    img.onerror = reject;
+    img.src = URL.createObjectURL(file);
+  });
+}
+
 function openOtp(oid) {
   if (otpModal) return;
+  let photo = null, geo = null;
+  // Best-effort location, captured as soon as the OTP step opens (doesn't block anything).
+  if (navigator.geolocation) {
+    navigator.geolocation.getCurrentPosition(
+      (pos) => { geo = { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy }; },
+      () => {}, { enableHighAccuracy: true, timeout: 10000 });
+  }
   otpModal = modal(`
     <h3>Enter OTP</h3><p class="muted">Ask the customer for the 4-digit OTP shown on their screen.</p>
     <input class="otp-input" id="otpIn" inputmode="numeric" maxlength="4" autocomplete="one-time-code" placeholder="••••">
+    <label style="margin-top:14px">Invoice photo</label>
+    <p class="muted" style="margin-top:-2px">Take a photo of the physical invoice. Required to complete the delivery.</p>
+    <input type="file" accept="image/*" capture="environment" id="otpPhoto">
+    <img id="otpPreview" class="cam-preview" hidden>
     <div id="otpErr" class="err-text"></div>
     <div class="row" style="margin-top:16px"><button id="otpCancel">Close</button><span class="spacer"></span><button class="primary" id="otpSubmit">Submit</button></div>`);
   const el = otpModal.el, inp = el.querySelector('#otpIn');
+  const preview = el.querySelector('#otpPreview');
   inp.focus();
   inp.oninput = () => { inp.value = inp.value.replace(/\D/g, '').slice(0, 4); };
   inp.onkeydown = (e) => { if (e.key === 'Enter') el.querySelector('#otpSubmit').click(); };
+  el.querySelector('#otpPhoto').onchange = async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    el.querySelector('#otpErr').textContent = '';
+    try { photo = await shrinkPhoto(file); preview.src = photo; preview.hidden = false; }
+    catch { el.querySelector('#otpErr').textContent = 'Could not read that photo, please try again.'; }
+  };
   el.querySelector('#otpCancel').onclick = closeOtp;
   el.querySelector('#otpSubmit').onclick = async (ev) => {
     if (!/^\d{4}$/.test(inp.value)) { el.querySelector('#otpErr').textContent = 'Enter all 4 digits'; return; }
+    if (!photo) { el.querySelector('#otpErr').textContent = 'Capture a photo of the invoice first'; return; }
     ev.target.disabled = true;
     try {
-      await api('POST', `/api/driver/${TOKEN}/orders/${oid}/verify-otp`, { otp: inp.value });
+      await api('POST', `/api/driver/${TOKEN}/orders/${oid}/verify-otp`,
+        { otp: inp.value, invoicePhoto: photo, lat: geo ? geo.lat : null, lng: geo ? geo.lng : null, accuracy: geo ? geo.accuracy : null });
       stopPoll(); lastStatus = null; await showOrder(oid);
     } catch (e) {
       el.querySelector('#otpErr').textContent = e.message; ev.target.disabled = false; inp.select();

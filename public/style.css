@@ -70,6 +70,10 @@ td.num,th.num{text-align:right}
 .brand img{height:24px;display:block}
 .brand .wordmark{color:var(--brand);font-weight:800;font-size:18px;letter-spacing:-.02em;font-family:"Segoe UI",Arial,sans-serif}
 .brand-foot{text-align:center;color:var(--muted);font-size:13px;padding:18px 0 26px}
+.trip-stops{margin-top:8px}
+.trip-stop{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
+.trip-stop:last-child{border-bottom:0}
+.cam-preview{max-width:100%;border-radius:10px;border:1px solid var(--line);margin-top:8px}
 .esign{margin-top:16px}
 .esign-name{font-family:"Segoe Script","Brush Script MT","Lucida Handwriting",cursive;font-size:30px;color:#1d3c8f;border-bottom:1px solid var(--ink);display:inline-block;padding:2px 24px 2px 0;margin:4px 0}
 .inv-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;border-bottom:2px solid var(--brand);padding-bottom:12px;margin-bottom:12px}
