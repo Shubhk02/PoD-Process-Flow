@@ -138,6 +138,13 @@ function renderTrips() {
           <button class="small" ${i === t.stops.length - 1 ? 'disabled' : ''} onclick="moveStop('${t.id}','${o.id}',1)" title="Move down">↓</button>
         </div>
       </div>`).join('');
+    const otherDrafts = S.trips.filter((x) => !x.driverId && x.id !== t.id);
+    const mergeRow = (!t.driverId && otherDrafts.length)
+      ? `<div class="row" style="margin-top:6px">
+          <select id="mrg-${t.id}"><option value="">Merge another trip into this one…</option>${otherDrafts.map((x) => `<option value="${x.id}">${esc(x.area || 'Trip')} (${x.stopCount} stop${x.stopCount === 1 ? '' : 's'})</option>`).join('')}</select>
+          <button class="small" onclick="mergeTrip('${t.id}')">Merge</button>
+        </div>`
+      : '';
     const assignRow = !t.driverId
       ? `<div class="row" style="margin-top:10px">
           <select id="drv-${t.id}">${S.drivers.map((d) => `<option value="${d.id}">${esc(d.name)} (${esc(d.phone)})</option>`).join('') || '<option value="">Add a driver first</option>'}</select>
@@ -148,6 +155,7 @@ function renderTrips() {
     return `<div class="card" style="border-color:#d0d5dd">
       <div class="row"><h3 style="margin:0">${title}</h3><span class="spacer"></span><span class="muted">${t.stopCount} stop${t.stopCount === 1 ? '' : 's'}</span></div>
       <div class="trip-stops">${stopsHtml}</div>
+      ${mergeRow}
       ${assignRow}
     </div>`;
   }).join('');
@@ -179,6 +187,12 @@ async function assignTrip(tripId) {
 async function deleteTrip(tripId) {
   if (!confirm('Dissolve this trip? Its outlets go back to the unassigned pool.')) return;
   try { await api('DELETE', `/api/ops/trips/${tripId}`); toast('Trip dissolved'); refresh(); } catch (e) { toast(e.message, true); }
+}
+
+async function mergeTrip(tripId) {
+  const sel = document.getElementById(`mrg-${tripId}`);
+  if (!sel || !sel.value) return toast('Pick a trip to merge in first', true);
+  try { await api('POST', `/api/ops/trips/${tripId}/merge`, { otherTripId: sel.value }); toast('Trips merged'); refresh(); } catch (e) { toast(e.message, true); }
 }
 
 function downloadSampleCsv() {

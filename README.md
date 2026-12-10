@@ -73,6 +73,11 @@ grouped into a trip automatically, and the whole trip is assigned to a driver in
 - A draft trip (no driver yet) can be **dissolved** (its outlets go back to the unassigned pool) or
   have its outlets changed via the API; once a trip has a driver its outlets are fixed but the order
   can still be changed.
+- Two draft trips can be **merged** — e.g. combining a Koramangala trip and an Indiranagar trip into
+  one before assigning it to a driver. Pick the trip to pull in from the dropdown under either draft
+  trip and click **Merge**; its stops move to the end of the trip you merged into (keeping their
+  relative order, reorderable afterwards) and the now-empty trip is removed. Only draft trips can be
+  merged — once a trip has a driver, merge into a different draft trip instead.
 - The **Drivers** tab's **Add trip** button still works the old way (pick individual outlets by
   hand) if you'd rather not use auto-grouping for a particular driver.
 - The driver portal always shows stops in their trip's priority order; trip-less orders (added to a
