@@ -109,6 +109,23 @@ Photos are stored inside the same JSON document as everything else (Netlify Blob
 on your PC), so a large volume of photos will grow that document; fine for normal use, but for heavy
 volume move photos to separate file storage.
 
+## Live driver location (while a delivery is in progress)
+
+Separate from the one-shot location captured at OTP entry, the driver portal also tracks the
+driver's position continuously while they have a delivery open (from the moment it's assigned until
+it's completed), and Ops can see it update as deliveries progress:
+
+- The driver's phone sends an updated position roughly every **30 seconds, or sooner if it has moved
+  at least 100m** — whichever comes first — using the browser's `watchPosition`. This needs
+  `https://` (or `localhost`); plain `http://` on most phones blocks it, same as the OTP-entry
+  location. It's best-effort: if the browser doesn't support or allow it, nothing is sent and
+  everything else keeps working.
+- Tracking starts when the driver opens that delivery and stops the moment it's completed (or they
+  navigate away), so it only runs while the delivery is actually in progress.
+- Ops sees a **📍 Live location** link (opens Google Maps), with the time it was last updated, next
+  to each in-progress order in **Orders & Outlets**. Since Ops has no auto-refresh, it updates
+  whenever you click **↻ Refresh**, same as the rest of the dashboard.
+
 ## Driver's phone number on the customer page
 
 The customer portal shows the driver's name next to a tap-to-call phone number (`tel:` link) once
