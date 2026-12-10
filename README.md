@@ -77,6 +77,12 @@ grouped into a trip automatically, and the whole trip is assigned to a driver in
   hand) if you'd rather not use auto-grouping for a particular driver.
 - The driver portal always shows stops in their trip's priority order; trip-less orders (added to a
   driver the old way) come after, oldest first.
+- Trips can also be **premade outside the app**: click **Download sample CSV** on the Trips tab for
+  a template (columns `Outlet,Trip,Priority`), fill it in Excel (one row per outlet, grouping rows
+  into a trip by the Trip column, Priority setting the stop order within that trip), then **Upload
+  trips CSV**. Each outlet is matched by name to its current open, unassigned order; rows for an
+  outlet with no such order, or an unknown outlet name, are skipped and reported back rather than
+  failing the whole upload. This creates new draft trips — it doesn't merge into existing ones.
 
 ## Driver location and invoice photo (at OTP entry)
 

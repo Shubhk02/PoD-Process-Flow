@@ -15,10 +15,14 @@
   <section id="tab-trips">
     <div class="card">
       <div class="row" style="margin-bottom:8px"><h2 style="margin:0">Trips</h2><span class="spacer"></span>
-        <button class="primary" id="autoGroupBtn">Auto-generate trips</button></div>
+        <button class="primary" id="autoGroupBtn">Auto-generate trips</button>
+        <button id="sampleCsvBtn">Download sample CSV</button>
+        <button id="importCsvBtn">Upload trips CSV</button>
+        <input type="file" id="importCsvFile" accept=".csv,text/csv" hidden></div>
       <p class="muted" style="margin-top:-6px">Outlets are grouped into a trip by area (the text after the last "-" in the outlet name).
         Assign a whole trip to a driver at once instead of picking individual outlets. Reorder a trip's stops with the arrows to
-        set delivery priority. The outlet links inside a trip are generated and sent to the driver only once the trip is assigned.</p>
+        set delivery priority. The outlet links inside a trip are generated and sent to the driver only once the trip is assigned.
+        You can also prepare trips outside the app: download the sample CSV, fill in Outlet/Trip/Priority in Excel, and upload it.</p>
       <div id="tripList"></div>
     </div>
   </section>
@@ -175,6 +179,22 @@ async function assignTrip(tripId) {
 async function deleteTrip(tripId) {
   if (!confirm('Dissolve this trip? Its outlets go back to the unassigned pool.')) return;
   try { await api('DELETE', `/api/ops/trips/${tripId}`); toast('Trip dissolved'); refresh(); } catch (e) { toast(e.message, true); }
+}
+
+function downloadSampleCsv() {
+  const a = document.createElement('a');
+  a.href = '/api/ops/trips/sample-csv'; a.download = 'trips-template.csv';
+  document.body.appendChild(a); a.click(); a.remove();
+}
+
+async function importTripsCsv(file) {
+  const csv = await file.text();
+  try {
+    const r = await api('POST', '/api/ops/trips/import', { csv });
+    const msg = `${r.trips.length} trip(s) created` + (r.skipped.length ? `; ${r.skipped.length} row(s) skipped: ${r.skipped.join(' | ')}` : '');
+    toast(msg, r.skipped.length > 0 && !r.trips.length);
+    refresh();
+  } catch (e) { toast(e.message, true); }
 }
 
 const driver = (id) => S.drivers.find((d) => d.id === id);
@@ -417,6 +437,9 @@ function addOrderModal() {
 }
 
 document.getElementById('autoGroupBtn').onclick = autoGroup;
+document.getElementById('sampleCsvBtn').onclick = downloadSampleCsv;
+document.getElementById('importCsvBtn').onclick = () => document.getElementById('importCsvFile').click();
+document.getElementById('importCsvFile').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) importTripsCsv(f); };
 document.getElementById('addDriverBtn').onclick = addDriverModal;
 document.getElementById('resetBtn').onclick = async () => {
   if (!confirm('Reset test data? All deliveries, trips, invoices and the message log are cleared and the sample orders are loaded again. Drivers and their links stay the same.')) return;
