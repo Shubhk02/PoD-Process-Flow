@@ -108,7 +108,6 @@ function render() {
       <td>${esc(o.driverName || '–')}</td>
       <td>${pill(o.status)}${o.driverId && ACK_STATES.includes(o.status) ? `<div style="margin-top:6px"><button class="small primary" onclick="opsAck('${o.id}')">${ackLabel(o)}</button></div>` : ''}${o.otpEnteredBy ? `<div class="muted">OTP entered by ${esc(o.otpEnteredBy)}</div>` : ''}</td>
       <td class="hide-sm"><a class="link" href="${esc(o.customerLink)}" target="_blank">Open customer view</a>${o.invoiceLink ? `<br><a class="link" href="${esc(o.invoiceLink)}" target="_blank">View signed invoice</a>` : ''}
-        ${o.liveLocation && o.status !== 'completed' ? `<br><a class="link" href="https://www.google.com/maps?q=${o.liveLocation.lat},${o.liveLocation.lng}" target="_blank">📍 Live location (as of ${new Date(o.liveLocation.at).toLocaleTimeString()})</a>` : ''}
         ${o.location ? `<br><a class="link" href="https://www.google.com/maps?q=${o.location.lat},${o.location.lng}" target="_blank">📍 Driver's location at OTP</a>` : ''}
         ${o.hasInvoicePhoto ? `<br><a class="link" href="/api/ops/orders/${o.id}/invoice-photo" target="_blank">🧾 Download invoice photo</a>` : ''}</td>
     </tr>`).join('');

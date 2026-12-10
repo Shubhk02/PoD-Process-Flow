@@ -12,8 +12,6 @@ const app = document.getElementById('app');
 let pollTimer = null;
 let otpModal = null;
 let lastStatus = null;
-let locWatchId = null;
-let lastSentLoc = null; // { lat, lng, at } of the last location actually sent to Ops
 
 const currentOrderId = () => new URLSearchParams(location.hash.slice(1)).get('o');
 window.addEventListener('hashchange', route);
@@ -22,34 +20,8 @@ document.getElementById('backBtn').onclick = () => { location.hash = ''; };
 function stopPoll() { clearTimeout(pollTimer); pollTimer = null; }
 function closeOtp() { if (otpModal) { otpModal.close(); otpModal = null; } }
 
-// Great-circle distance in meters, for the 100m movement threshold below.
-function distMeters(a, b) {
-  const R = 6371000, toRad = (x) => x * Math.PI / 180;
-  const dLat = toRad(b.lat - a.lat), dLng = toRad(b.lng - a.lng);
-  const s = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(s));
-}
-
-function stopLocationTracking() {
-  if (locWatchId != null && navigator.geolocation) navigator.geolocation.clearWatch(locWatchId);
-  locWatchId = null; lastSentLoc = null;
-}
-
-// Best-effort, throttled to roughly every 30s or 100m moved (whichever first); needs HTTPS (or
-// localhost) on most phones, and does nothing if geolocation isn't available or isn't allowed.
-function startLocationTracking(oid) {
-  if (locWatchId != null || !navigator.geolocation) return;
-  locWatchId = navigator.geolocation.watchPosition((pos) => {
-    const now = Date.now();
-    const loc = { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy };
-    if (lastSentLoc && now - lastSentLoc.at < 30000 && distMeters(lastSentLoc, loc) < 100) return;
-    lastSentLoc = { ...loc, at: now };
-    api('POST', `/api/driver/${TOKEN}/orders/${oid}/location`, loc).catch(() => {});
-  }, () => {}, { enableHighAccuracy: true, maximumAge: 15000, timeout: 20000 });
-}
-
 async function route() {
-  stopPoll(); closeOtp(); stopLocationTracking(); lastStatus = null;
+  stopPoll(); closeOtp(); lastStatus = null;
   const oid = currentOrderId();
   document.getElementById('backBtn').hidden = !oid;
   try { oid ? await showOrder(oid) : await showList(); }
@@ -78,7 +50,6 @@ async function showOrder(oid) {
   document.getElementById('title').textContent = o.outletName;
   document.getElementById('subtitle').textContent = `${o.invoiceNo} · ${o.customerName}`;
   if (o.status !== lastStatus) { lastStatus = o.status; renderOrder(o); }
-  if (o.status === 'completed') stopLocationTracking(); else startLocationTracking(oid);
   if (['awaiting_customer', 'accepted'].includes(o.status)) pollTimer = setTimeout(() => showOrder(oid).catch(() => { pollTimer = setTimeout(() => showOrder(oid), 3000); }), 2500);
 }
 
